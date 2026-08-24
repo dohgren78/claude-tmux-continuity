@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Snapshot every tmux pane's live Claude Code session so it can be resumed
 # verbatim after a reboot.
-# Output TSV: <tmux_session>\t<window>\t<pane>\t<cwd>\t<claude_session_id>
+# Output TSV: <tmux_session>\t<window>\t<pane>\t<cwd>\t<claude_session_id>\t<launch_flags>
+# The 6th field is appended, so readers that only take the first five still work.
 # Run periodically (launchd) so the map is always current before any reboot.
 #
 # Ground truth is the LIVE PROCESS's OWN session json — validated by mtime.
@@ -68,13 +69,34 @@ sid_of() {
   print -r -- "$sid"
 }
 
+# Launch-time flags that CANNOT be recovered from the transcript, so they must be
+# carried across a resume. `--dangerously-skip-permissions` is the case that bit us:
+# a restore/reload respawned `claude --resume <sid>` with no flags, the session came
+# back silently downgraded, and the mode simply vanished from the Shift-Tab cycle with
+# no error to explain it. Snapshot captures them from the LIVE process; restore
+# replays them. Append to this array to preserve more.
+typeset -a PRESERVE_FLAGS
+PRESERVE_FLAGS=(--dangerously-skip-permissions)
+
+# flags_of <pid> — the preserved flags this process was launched with, space-joined.
+# -ww so a long argv is never truncated mid-flag. Empty when none apply.
+flags_of() {
+  local pid="$1" argv f out=""
+  argv=$(ps -ww -o command= -p "$pid" 2>/dev/null) || return 0
+  for f in $PRESERVE_FLAGS; do
+    case "$argv" in *"$f"*) out="${out:+$out }$f" ;; esac
+  done
+  print -r -- "$out"
+}
+
 MISSING=0
 while IFS='|' read -r tty sess win pane cwd; do
   t="${tty##*/}"
   pid="${CLAUDE_PID[$t]}"
   [ -n "$pid" ] || continue                 # no claude in this pane
   sid=$(sid_of "$pid") || { MISSING=$((MISSING+1)); continue; }
-  printf '%s\t%s\t%s\t%s\t%s\n' "$sess" "$win" "$pane" "$cwd" "$sid" >> "$TMP"
+  flags=$(flags_of "$pid")
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sess" "$win" "$pane" "$cwd" "$sid" "$flags" >> "$TMP"
 done < <(tmux list-panes -a -F '#{pane_tty}|#{session_name}|#{window_index}|#{pane_index}|#{pane_current_path}')
 
 if [ -s "$TMP" ]; then

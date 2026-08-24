@@ -12,7 +12,7 @@ LOG="$HOME/.claude/tmux-claude-restore.log"
 [ -x "$CLAUDE" ] || { echo "claude not found at '$CLAUDE' — set \$CLAUDE or install Claude Code"; exit 1; }
 tmux start-server 2>/dev/null
 
-while IFS=$'\t' read -r sess win pane cwd sid; do
+while IFS=$'\t' read -r sess win pane cwd sid flags; do
   [ -z "$sess" ] && continue
   tmux has-session -t "$sess" 2>/dev/null || tmux new-session -d -s "$sess" -c "$cwd"
 
@@ -25,8 +25,12 @@ while IFS=$'\t' read -r sess win pane cwd sid; do
     claude|*[0-9].[0-9]*) echo "skip $sess (claude running)"; continue ;;
   esac
 
-  tmux send-keys -t "$target" "cd ${cwd} && exec ${CLAUDE} --resume ${sid}" Enter
-  echo "restore $sess -> --resume $sid"
+  # ${flags} is column 6 of the snapshot: launch-time options that cannot be
+  # recovered from the transcript (e.g. --dangerously-skip-permissions). Without
+  # replaying them the session resumes silently downgraded, with the mode simply
+  # missing and nothing to explain why. Empty for rows written by an older snapshot.
+  tmux send-keys -t "$target" "cd ${cwd} && exec ${CLAUDE} --resume ${sid}${flags:+ ${flags}}" Enter
+  echo "restore $sess -> --resume $sid${flags:+ ${flags}}"
 done < "$TSV" | tee -a "$LOG"
 
 echo "tmux-claude-restore done. Attach: tmux attach" | tee -a "$LOG"
