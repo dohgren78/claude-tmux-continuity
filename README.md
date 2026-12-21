@@ -30,7 +30,18 @@ tmux pane (#{pane_tty})  <->  claude process tty (ps -o tty=)  <->  sessions/<pi
   on `prefix + C`. With `CLAUDE_SNAPSHOT_NOTIFY=1` (set only by the manual `prefix + C`
   bind) it fires a macOS notification via `terminal-notifier`; the auto-saves stay silent.
 - **`tmux-claude-restore.sh`** — reads the TSV and sends `cd <cwd> && exec claude --resume
-  <id>` into each pane. Idempotent (skips panes already running claude).
+  <id>` into each pane. Idempotent (skips panes already running claude). About 25 seconds
+  later it checks what came back and sends one notification, for example
+  `12 restored. Waiting on a prompt: webshop (trust prompt). Maybe on an older conversation: blog.`
+  It reports three things a restore otherwise hides: a pane stopped at a dialog such as
+  "Trust this folder?" (its session never starts until you answer), a resume that failed,
+  and a pane whose saved conversation is older than another interactive conversation of
+  the same project. It does not switch conversations by itself, because a newer transcript
+  may also belong to a session you closed; the companion dashboard marks such a pane
+  `older chat` and switches it with one key. The details go to
+  `~/.claude/tmux-claude-restore.log`. The notification uses an executable
+  `~/.claude/bin/tmux-claude-notify <title> <message> <log path>` if you provide one,
+  else `terminal-notifier`.
 
 tmux hooks wire them to resurrect: `@resurrect-hook-post-save-all` -> snapshot,
 `@resurrect-hook-post-restore-all` -> restore. See `tmux.conf.snippet`.
@@ -40,8 +51,18 @@ continuum restores the layout -> post-restore hook fires -> each pane relaunches
 `claude --resume <its id>`. If auto-restore doesn't fire, double-click
 `RESTORE-CLAUDE-FLEET.command`.
 
-**Caveat:** the snapshot only refreshes on continuum's 15-min save (or `prefix + C`). A
-session started <15 min before a reboot may be missed unless you hit `prefix + C` first.
+**Caveat, and the timer that fixes it:** continuum saves from the tmux status line, which
+is only drawn while a client is attached. With the terminal closed, or while you work in
+the sessions from another device, nothing is saved, and a crash restores the sessions as
+they were at the last save, possibly hours back and on conversations you have since left.
+`./install.sh --timer` installs a launchd agent that runs the snapshot every 5 minutes
+whatever is attached. Without it the map only refreshes on continuum's 15-min save or
+`prefix + C`.
+
+**When a pane came back wrong:** if the snapshot could not read a pane's live session id
+and fell back to the `--resume` id on its command line, which can be stale, it says so in
+`~/.claude/tmux-claude-snapshot.fallbacks` (pid, reason, id). The file is removed when no
+pane needs the fallback.
 
 **Limitation — daemon-hosted (background / agent) sessions:** Claude Code 2.1+ can split a
 session into a daemon-hosted background *job* and a thin interactive *client* that owns the
@@ -61,7 +82,8 @@ cd ~/Code/claude-tmux-continuity && ./install.sh
 ```
 
 `install.sh` symlinks the scripts into `~/.claude/bin` (this repo stays the source of
-truth — edit here, live everywhere). Then append `tmux.conf.snippet` to `~/.tmux.conf`,
+truth — edit here, live everywhere). `./install.sh --timer [label]` also installs the
+launchd agent described above. Then append `tmux.conf.snippet` to `~/.tmux.conf`,
 install the plugins (`prefix + I`), and optionally
 `brew install terminal-notifier` for the snapshot notification.
 
@@ -73,7 +95,9 @@ install the plugins (`prefix + I`), and optionally
 | `tmux-claude-restore.sh` | Relaunch `claude --resume <id>` per pane after restore |
 | `tmux.conf.snippet` | resurrect/continuum config + hooks + `prefix + C` bind |
 | `RESTORE-CLAUDE-FLEET.command` | Desktop double-click fallback restore |
-| `install.sh` | Symlink scripts into `~/.claude/bin` |
+| `tmux-claude-respawn.sh` | Respawn one session in place, adding `--dangerously-skip-permissions` |
+| `install.sh` | Symlink scripts into `~/.claude/bin`; `--timer` adds the 5-minute snapshot agent |
+| `tests/restore-report.sh` | Test for the restore and its report (private tmux server) |
 
 macOS-only (tty joins via `ps`, `terminal-notifier`). Requires Claude Code, tmux,
 tmux-resurrect, tmux-continuum.

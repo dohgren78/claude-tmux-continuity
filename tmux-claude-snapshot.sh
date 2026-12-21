@@ -20,7 +20,14 @@
 # a fresh mtime proves the file belongs to THIS process; a dead predecessor's
 # json can never be newer than the reused pid's start. Argv is only a fallback
 # for the brief window before a brand-new session first writes its json.
+# launchd runs this with a bare PATH (no Homebrew), where tmux is not found.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 OUT="$HOME/.claude/tmux-claude-sessions.tsv"
+# Panes whose id came from argv in the last run, and why: <pid>\t<reason>\t<argv id>.
+# An id from argv can be stale (see above), so this is where to look when a pane
+# was restored to the wrong conversation. Removed when no pane needed the fallback.
+FALLBACKS="$HOME/.claude/tmux-claude-snapshot.fallbacks"
+rm -f "$FALLBACKS.tmp"
 SESSDIR="$HOME/.claude/sessions"
 TMP="$(mktemp)"
 
@@ -50,10 +57,13 @@ done < <(ps -eo pid=,tty=,command= | sort -n)
 sid_of() {
   local pid="$1" argv sid f jpid jsid jm ps_start
   f="$SESSDIR/$pid.json"
+  local why="no session file"
   if [ -f "$f" ]; then
     jpid=$(/usr/bin/sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$f")
     jsid=$(/usr/bin/sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$f")
+    why="session file names another pid or no session id"
     if [ "$jpid" = "$pid" ] && [ -n "$jsid" ]; then
+      why="session file older than the process, or the start time is unreadable"
       jm=$(/usr/bin/stat -f %m "$f" 2>/dev/null)
       ps_start=$(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null)
       ps_start=$(LC_ALL=C /bin/date -j -f "%a %b %d %T %Y" "${ps_start## }" +%s 2>/dev/null)
@@ -66,6 +76,7 @@ sid_of() {
   argv=$(ps -o command= -p "$pid" 2>/dev/null)
   sid=$(print -r -- "$argv" | grep -oE "(--resume|--session-id)[= ]+$UUID" | grep -oE "$UUID" | head -1)
   [ -n "$sid" ] || return 1
+  print -r -- "$pid"$'\t'"$why"$'\t'"$sid" >> "$FALLBACKS.tmp"
   print -r -- "$sid"
 }
 
@@ -99,13 +110,16 @@ while IFS='|' read -r tty sess win pane cwd; do
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sess" "$win" "$pane" "$cwd" "$sid" "$flags" >> "$TMP"
 done < <(tmux list-panes -a -F '#{pane_tty}|#{session_name}|#{window_index}|#{pane_index}|#{pane_current_path}')
 
+if [ -f "$FALLBACKS.tmp" ]; then mv -f "$FALLBACKS.tmp" "$FALLBACKS"; else rm -f "$FALLBACKS"; fi
 if [ -s "$TMP" ]; then
   sort -u "$TMP" -o "$TMP"
   mv "$TMP" "$OUT"
   COUNT=$(grep -c . "$OUT")
   echo "snapshot: $COUNT sessions -> $OUT"
   [ "$MISSING" -gt 0 ] && echo "snapshot: $MISSING pane(s) ran claude with no resolvable session id" >&2
-  tmux display-message -d 3000 "Claude snapshot: $COUNT sessions saved" 2>/dev/null || true
+  # CLAUDE_SNAPSHOT_QUIET=1 (set by the launchd timer): no status-line message
+  # every five minutes.
+  [ -n "$CLAUDE_SNAPSHOT_QUIET" ] || tmux display-message -d 3000 "Claude snapshot: $COUNT sessions saved" 2>/dev/null || true
   if [ -n "$CLAUDE_SNAPSHOT_NOTIFY" ]; then
     terminal-notifier -title "Claude Snapshot" -message "$COUNT sessions saved" -sound default 2>/dev/null || true
   fi
