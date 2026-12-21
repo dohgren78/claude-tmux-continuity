@@ -127,5 +127,5 @@ report() {
 }
 
 if (( ${#RESTORED} )); then
-  ( sleep "$REPORT_DELAY"; report ) >> "$LOG" 2>&1 &!
+  ( sleep "$REPORT_DELAY"; report ) >>| "$LOG" 2>&1 &!
 fi

@@ -76,7 +76,7 @@ sid_of() {
   argv=$(ps -o command= -p "$pid" 2>/dev/null)
   sid=$(print -r -- "$argv" | grep -oE "(--resume|--session-id)[= ]+$UUID" | grep -oE "$UUID" | head -1)
   [ -n "$sid" ] || return 1
-  print -r -- "$pid"$'\t'"$why"$'\t'"$sid" >> "$FALLBACKS.tmp"
+  print -r -- "$pid"$'\t'"$why"$'\t'"$sid" >>| "$FALLBACKS.tmp"
   print -r -- "$sid"
 }
 
