@@ -59,8 +59,10 @@ sid_of() {
   f="$SESSDIR/$pid.json"
   local why="no session file"
   if [ -f "$f" ]; then
-    jpid=$(/usr/bin/sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$f")
-    jsid=$(/usr/bin/sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$f")
+    # Top-level keys only: after a /clear, "formerNames" holds the sessionId of the
+    # conversation left behind, and a text match picks that one (seen 2026-12-22).
+    jpid=$(/usr/bin/plutil -extract pid raw -o - "$f" 2>/dev/null) || jpid=""
+    jsid=$(/usr/bin/plutil -extract sessionId raw -o - "$f" 2>/dev/null) || jsid=""
     why="session file names another pid or no session id"
     if [ "$jpid" = "$pid" ] && [ -n "$jsid" ]; then
       why="session file older than the process, or the start time is unreadable"
